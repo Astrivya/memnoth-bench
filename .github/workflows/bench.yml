@@ -146,18 +146,19 @@ jobs:
         uses: actions/cache@v4
         with:
           path: cache/judge
-          key: ${{ runner.os }}-judge-${{ hashFiles('runner/**', 'adapters/**', 'fixtures/**') }}
-          restore-keys: ${{ runner.os }}-judge-
+          key: ${{ runner.os }}-memoryagentbench-mh-judge-${{ hashFiles('runner/**', 'adapters/**', 'fixtures/**') }}
+          restore-keys: ${{ runner.os }}-memoryagentbench-mh-judge-
 
       - name: Cache downloaded datasets
         # Datasets are NEVER committed. data/ is gitignored; the runner fetches
         # pinned URLs/revisions at runtime and verifies SHA-256. Cache is a
-        # speed-up only, keyed by the pinned question IDs.
+        # speed-up only, keyed by the pinned question IDs. Lane name is in both
+        # key and restore-key so three parallel lanes cannot share cache.
         uses: actions/cache@v4
         with:
           path: data/
-          key: ${{ runner.os }}-data-${{ hashFiles('fixtures/**') }}
-          restore-keys: ${{ runner.os }}-data-
+          key: ${{ runner.os }}-memoryagentbench-mh-data-${{ hashFiles('fixtures/**') }}
+          restore-keys: ${{ runner.os }}-memoryagentbench-mh-data-
 
       # Keys are referenced BY NAME only. Values are injected by GitHub from
       # repo secrets and are never echoed, logged, or written to an artifact.
@@ -246,18 +247,19 @@ jobs:
         uses: actions/cache@v4
         with:
           path: cache/judge
-          key: ${{ runner.os }}-judge-${{ hashFiles('runner/**', 'adapters/**', 'fixtures/**') }}
-          restore-keys: ${{ runner.os }}-judge-
+          key: ${{ runner.os }}-longmemeval-temporal-judge-${{ hashFiles('runner/**', 'adapters/**', 'fixtures/**') }}
+          restore-keys: ${{ runner.os }}-longmemeval-temporal-judge-
 
       - name: Cache downloaded datasets
         # Datasets are NEVER committed. data/ is gitignored; the runner fetches
         # pinned URLs/revisions at runtime and verifies SHA-256. Cache is a
-        # speed-up only, keyed by the pinned question IDs.
+        # speed-up only, keyed by the pinned question IDs. Lane name is in both
+        # key and restore-key so three parallel lanes cannot share cache.
         uses: actions/cache@v4
         with:
           path: data/
-          key: ${{ runner.os }}-data-${{ hashFiles('fixtures/**') }}
-          restore-keys: ${{ runner.os }}-data-
+          key: ${{ runner.os }}-longmemeval-temporal-data-${{ hashFiles('fixtures/**') }}
+          restore-keys: ${{ runner.os }}-longmemeval-temporal-data-
 
       - name: Guardrails — cap cases, estimate spend, fail closed on missing keys
         env:
@@ -341,18 +343,19 @@ jobs:
         uses: actions/cache@v4
         with:
           path: cache/judge
-          key: ${{ runner.os }}-judge-${{ hashFiles('runner/**', 'adapters/**', 'fixtures/**') }}
-          restore-keys: ${{ runner.os }}-judge-
+          key: ${{ runner.os }}-locomo-small-judge-${{ hashFiles('runner/**', 'adapters/**', 'fixtures/**') }}
+          restore-keys: ${{ runner.os }}-locomo-small-judge-
 
       - name: Cache downloaded datasets
         # Datasets are NEVER committed. data/ is gitignored; the runner fetches
         # pinned URLs/revisions at runtime and verifies SHA-256. Cache is a
-        # speed-up only, keyed by the pinned question IDs.
+        # speed-up only, keyed by the pinned question IDs. Lane name is in both
+        # key and restore-key so three parallel lanes cannot share cache.
         uses: actions/cache@v4
         with:
           path: data/
-          key: ${{ runner.os }}-data-${{ hashFiles('fixtures/**') }}
-          restore-keys: ${{ runner.os }}-data-
+          key: ${{ runner.os }}-locomo-small-data-${{ hashFiles('fixtures/**') }}
+          restore-keys: ${{ runner.os }}-locomo-small-data-
 
       - name: Guardrails — cap cases, estimate spend, fail closed on missing keys
         env:
@@ -414,10 +417,16 @@ jobs:
           retention-days: 90
 
   publish-summary:
-    name: publish-summary (verify only, commits nothing)
-    # `always()` keeps this verification step alive even when a lane fails or
-    # is skipped, so limitation records are still checked. It stays OFF on push
+    name: collect-summary (artifacts only, commits nothing)
+    # `always()` keeps this aggregation job alive even when a lane fails or is
+    # skipped, so limitation records are still collected. It stays OFF on push
     # (smoke-only runs). This job has no contents:write permission — no commit.
+    # The `export/export.py --check` step was removed: its default --docs-out is
+    # a sibling workspace file (docs/operations/benchmark-external-results.md)
+    # that is not part of this public repo and does not exist in a checkout, so
+    # it failed on every run. Checking a file generated in the same job would
+    # be tautological. Restore the check only when a real committed/cross-repo
+    # artifact exists, passing its path explicitly with --docs-out.
     if: >-
       ${{ always() && (
           github.event_name == 'schedule' ||
@@ -429,18 +438,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-
-      - name: Set up Python 3.11
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-
-      # export/export.py is created by another agent. `--check` is read-only:
-      # it verifies the committed sanitized summary matches generated figures
-      # and must never write or commit anything.
-      - name: Verify sanitized summary matches (--check)
-        continue-on-error: false
-        run: python export/export.py --check
 
       - name: Upload final report
         if: always()

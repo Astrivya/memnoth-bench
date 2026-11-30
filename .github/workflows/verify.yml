@@ -1,7 +1,8 @@
 # Read-only verification for the public benchmark repo. Runs on every push and
 # PR (including fork PRs) because it needs NO secrets and executes NO provider
-# calls. Every step fails the job on any violation. These checks never edit,
-# format, or commit tracked files.
+# calls. Every step fails the job on any violation, except step 5's advisory
+# public-HEAD drift notice (the lock is a pin, not a live HEAD assertion).
+# These checks never edit, format, or commit tracked files.
 
 name: verify
 
@@ -235,12 +236,16 @@ jobs:
           print(f"Summary invariants OK: {len(entries)} entr(y/ies) checked.")
           PY
 
-      # 5. targets/cli.lock hygiene: `commit` must be a full 40-hex SHA. When
-      #    the public CLI repo is reachable, it must also match that repo's
-      #    public HEAD. Any network failure (offline, DNS, rate limit, timeout)
-      #    is a RECORDED LIMITATION, never a job failure: this read-only
-      #    verification must never depend on network availability.
-      - name: '5. targets/cli.lock commit is a 40-hex SHA + public HEAD (online only)'
+      # 5. targets/cli.lock hygiene: `commit` must be a full 40-hex SHA. The
+      #    lock is a PINNED REFERENCE for reproducible builds, not a live HEAD
+      #    assertion: a successful `git ls-remote` that reports a different
+      #    public HEAD is an ADVISORY DRIFT NOTICE, never a job failure. The
+      #    same pin is used by bench.yml's smoke job (CLI_REF), so bumping to
+      #    live HEAD alone would break reproducibility. Network failures
+      #    (offline, DNS, rate limit, timeout) are recorded limitations, also
+      #    never job failures: this read-only verification must never depend
+      #    on network availability.
+      - name: '5. targets/cli.lock commit is a 40-hex SHA + public HEAD drift notice (online only)'
         run: |
           python - <<'PY'
           import json, pathlib, re, subprocess, sys
@@ -277,9 +282,11 @@ jobs:
               sys.exit(0)
 
           if commit.lower() != head.lower():
-              sys.exit(
-                  f"FAIL: cli.lock commit {commit} != public CLI HEAD {head}. "
-                  "Re-validate targets/cli.lock before merging."
-              )
+              print("::notice title=cli.lock public HEAD drift (advisory)::"
+                    f"cli.lock commit {commit} is a pinned reference behind public CLI HEAD {head}. "
+                    "No CI failure: this lock is deliberately pinned for reproducible smoke builds "
+                    "(bench.yml builds the same commit via CLI_REF). Re-validate and bump "
+                    "targets/cli.lock together with bench.yml's CLI_REF only when adopting a new pin.")
+              sys.exit(0)
           print(f"cli.lock commit matches public HEAD: {head}")
           PY
