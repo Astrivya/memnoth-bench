@@ -173,9 +173,11 @@ jobs:
           PY
 
       # 4. Every committed summary entry must be explicitly non-official and
-      #    carry a denominator. A scored entry needs denominator > 0; a failure
-      #    is recorded as a `status: skipped` limitation with denominator 0,
-      #    never as a fabricated score. Missing directory = nothing to validate.
+      #    carry a denominator (an integer count or the documented
+      #    `{"n": N, "unit": "..."}` shape from export/README.md). A scored
+      #    entry needs denominator > 0; a failure is recorded as a
+      #    `status: skipped` limitation with denominator 0, never as a
+      #    fabricated score. Missing directory = nothing to validate.
       - name: '4. results/summary invariants (official: false + denominator)'
         run: |
           python - <<'PY'
@@ -210,17 +212,34 @@ jobs:
               if official is not False and str(official).strip().lower() != "false":
                   failures.append(f"{path}: missing `official: false` (found {official!r})")
 
-              denom = next(
+              raw_denom = next(
                   (data[k] for k in ("denominator", "total", "n_cases", "cases", "n") if k in data),
                   None,
               )
+              denom = raw_denom
+              if isinstance(denom, dict):
+                  # export/README.md documents {"n": N, "unit": "..."} as a
+                  # valid denominator. Unwrap the count, then apply exactly the
+                  # same integer and skipped-limitation rules as a flat value.
+                  unit = denom.get("unit")
+                  if not isinstance(unit, str) or not unit.strip():
+                      failures.append(
+                          f"{path}: denominator.unit must be a non-empty string ({raw_denom!r})"
+                      )
+                      continue
+                  denom = denom.get("n")
               if denom is None:
                   failures.append(f"{path}: missing denominator")
               else:
                   try:
+                      # bool is an int in Python but never a case count.
+                      if isinstance(denom, bool) or (
+                          isinstance(denom, float) and not denom.is_integer()
+                      ):
+                          raise ValueError("not an integer denominator")
                       n = int(denom)
-                  except (TypeError, ValueError):
-                      failures.append(f"{path}: denominator is not an integer ({denom!r})")
+                  except (TypeError, ValueError, OverflowError):
+                      failures.append(f"{path}: denominator is not an integer ({raw_denom!r})")
                   else:
                       is_limitation = data.get("status") == "skipped" and "limitation" in data
                       if n <= 0 and not is_limitation:

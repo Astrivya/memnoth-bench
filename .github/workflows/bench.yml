@@ -85,6 +85,9 @@ jobs:
       # (this commit may have no matching release asset). CARGO_TARGET_DIR stays
       # under runner.temp so the build never writes into the checkout, and is
       # cached by pinned commit so a cold compile does not inflate CI time.
+      # The fixture verifiers read ci/*.json relative to their cwd, and
+      # mcp-verify spawns a real server, so MN_CLI_ROOT and MEMNOTH_MCP_BIN
+      # point at that same pinned checkout/build. Both are paths, not secrets.
       - name: Cache pinned CLI build (keyed by commit)
         uses: actions/cache@v4
         with:
@@ -103,8 +106,15 @@ jobs:
           git -C "$cli_dir" checkout --detach FETCH_HEAD
           cd "$cli_dir"
           export CARGO_TARGET_DIR="${RUNNER_TEMP}/memnoth-target"
-          cargo build --locked --bin mn
+          # mcp-verify spawns a real server: build it beside mn. The other
+          # fixture verifiers read ci/*.json from the current directory.
+          cargo build --locked --bin mn --bin memnoth-mcp
+          for fixture in ci/repoqa-cases.json ci/trs-cases.json ci/lme-cases.json ci/kg-verify-cases.json; do
+            test -f "$fixture" || { echo "::error::pinned CLI_REF has no $fixture"; exit 1; }
+          done
           echo "MN_BIN=${CARGO_TARGET_DIR}/debug/mn" >> "$GITHUB_ENV"
+          echo "MEMNOTH_MCP_BIN=${CARGO_TARGET_DIR}/debug/memnoth-mcp" >> "$GITHUB_ENV"
+          echo "MN_CLI_ROOT=$cli_dir" >> "$GITHUB_ENV"
 
       # Model-free. Reads no provider keys and makes no spend. Still fails
       # visibly if the CLI surface is missing — never masked with `|| true`.

@@ -24,6 +24,7 @@ import time
 import unittest
 from unittest.mock import patch
 
+from adapters import mn_json
 from runner import kilo_pool, locomo_reader
 
 # Tuning env vars must not leak into the defaults test.
@@ -244,6 +245,29 @@ class PostJsonRetryTest(unittest.TestCase):
             )
         self.assertEqual((answer, error), (None, "no_key"))
         urlopen.assert_not_called()
+
+
+class MnJsonChildEnvTest(unittest.TestCase):
+    """The MCP server path reaches the CLI child; provider keys never do."""
+
+    def test_mcp_binary_allowlisted_but_keys_are_not(self) -> None:
+        binary = "/opt/build/memnoth-mcp"
+        with patch.dict(
+            os.environ,
+            {"MEMNOTH_MCP_BIN": binary, "KILO_API_KEY": DUMMY_KEY},
+        ):
+            env = mn_json._isolated_env("/tmp/mn-home")
+
+        # mn bench mcp-verify resolves --server / MEMNOTH_MCP_BIN in the child;
+        # a configured path is passed by name only, never a secret value.
+        self.assertEqual(env.get("MEMNOTH_MCP_BIN"), binary)
+        self.assertNotIn("KILO_API_KEY", env)
+        self.assertNotIn(DUMMY_KEY, env.values())
+
+    def test_unset_mcp_binary_is_not_invented(self) -> None:
+        with patch.dict(os.environ, {}, clear=True):
+            env = mn_json._isolated_env("/tmp/mn-home")
+        self.assertNotIn("MEMNOTH_MCP_BIN", env)
 
 
 if __name__ == "__main__":

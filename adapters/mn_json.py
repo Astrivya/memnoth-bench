@@ -40,6 +40,9 @@ _ENV_ALLOWLIST: tuple[str, ...] = (
     "SSL_CERT_DIR",
     "REQUESTS_CA_BUNDLE",
     "CURL_CA_BUNDLE",
+    # A binary PATH for `mn bench mcp-verify`, not a secret. The smoke job
+    # builds the public server and points this at it; keys stay excluded.
+    "MEMNOTH_MCP_BIN",
 )
 
 # Redacts ``NAME=value`` / ``NAME: value`` shaped assignments in diagnostic

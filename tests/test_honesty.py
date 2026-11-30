@@ -28,6 +28,9 @@ import json
 import os
 import re
 import subprocess
+import sys
+import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 from typing import Any, Iterator
@@ -148,6 +151,105 @@ class SummaryFigureHonestyTest(unittest.TestCase):
                 if _KEY_VALUE.search(text):
                     errors.append(f"{where}: {path} looks like a key/JWT value")
         self.assertEqual(errors, [], "Key or gold values in figures:\n" + "\n".join(errors))
+
+
+class SummaryInvariantCheckerTest(unittest.TestCase):
+    """Step 4 of verify.yml accepts documented denominators without going soft.
+
+    The checker is an inline heredoc in the workflow, so the test runs that
+    exact script in a subprocess against synthetic summary files. The two
+    committed derived figures use ``{"n": N, "unit": "..."}``, which
+    export/README.md documents as valid; the old checker rejected them.
+    """
+
+    @staticmethod
+    def _checker_script() -> str:
+        text = (REPO_ROOT / ".github/workflows/verify.yml").read_text(encoding="utf-8")
+        block = text.split("# 4. Every committed summary entry", 1)[1]
+        block = block.split("# 5. targets/cli.lock hygiene", 1)[0]
+        lines = textwrap.dedent(block).splitlines()
+        start = next(i for i, line in enumerate(lines) if line.strip() == "python - <<'PY'")
+        end = next(i for i in range(start + 1, len(lines)) if lines[i].strip() == "PY")
+        return textwrap.dedent("\n".join(lines[start + 1 : end]))
+
+    def _run_checker(self, figures: dict[str, dict[str, Any]]) -> subprocess.CompletedProcess[str]:
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "results" / "summary"
+            out.mkdir(parents=True)
+            for name, figure in figures.items():
+                (out / name).write_text(json.dumps(figure), encoding="utf-8")
+            return subprocess.run(
+                [sys.executable, "-X", "utf8", "-"],
+                input=self._checker_script(),
+                cwd=td,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=False,
+            )
+
+    @staticmethod
+    def _figure(denominator: Any, **extra: Any) -> dict[str, Any]:
+        figure: dict[str, Any] = {
+            "official": False,
+            "value": "2/43",
+            "diagnostic": "derived",
+            "denominator": denominator,
+        }
+        figure.update(extra)
+        return figure
+
+    def test_documented_nested_denominator_is_accepted(self) -> None:
+        done = self._run_checker(
+            {
+                "amb.json": self._figure({"n": 43, "unit": "belief cases"}),
+                "locomo.json": self._figure({"n": 5, "unit": "questions"}),
+                "flat.json": self._figure(7),
+            }
+        )
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("Summary invariants OK: 3 entr(y/ies) checked.", done.stdout)
+
+    def test_nested_denominator_keeps_the_limitation_rules(self) -> None:
+        scored_zero = self._run_checker({"a.json": self._figure({"n": 0, "unit": "cases"})})
+        self.assertNotEqual(scored_zero.returncode, 0)
+        self.assertIn("scored entry needs denominator > 0", scored_zero.stdout)
+
+        skipped_zero = self._run_checker(
+            {
+                "a.json": self._figure(
+                    {"n": 0, "unit": "cases"},
+                    status="skipped",
+                    limitation="no provider key",
+                )
+            }
+        )
+        self.assertEqual(skipped_zero.returncode, 0, skipped_zero.stdout + skipped_zero.stderr)
+
+        limitation_with_score = self._run_checker(
+            {
+                "a.json": self._figure(
+                    {"n": 5, "unit": "cases"},
+                    status="skipped",
+                    limitation="no provider key",
+                )
+            }
+        )
+        self.assertNotEqual(limitation_with_score.returncode, 0)
+        self.assertIn("skipped limitation has a scored denominator", limitation_with_score.stdout)
+
+    def test_malformed_nested_denominator_is_rejected(self) -> None:
+        cases = [
+            ({"n": 43}, "denominator.unit must be a non-empty string"),
+            ({"n": "many", "unit": "cases"}, "denominator is not an integer"),
+            ({"n": True, "unit": "cases"}, "denominator is not an integer"),
+            ({"unit": "cases"}, "missing denominator"),
+        ]
+        for denominator, expected in cases:
+            with self.subTest(denominator=denominator):
+                done = self._run_checker({"a.json": self._figure(denominator)})
+                self.assertNotEqual(done.returncode, 0)
+                self.assertIn(expected, done.stdout)
 
 
 # --------------------------------------------------------------------------- #
